@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DataTalk AI — Natural Language to SQL & Charts</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+
+    <nav class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex flex-wrap justify-between items-center gap-4">
+        <h1 class="text-2xl font-bold text-indigo-400">DataTalk AI <span class="text-xs font-normal bg-indigo-950 text-indigo-300 px-2 py-1 rounded border border-indigo-800 ml-2">Text-to-SQL & BI</span></h1>
+        <label class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer transition">
+            Upload Custom .CSV
+            <input type="file" id="csvInput" accept=".csv" class="hidden" onchange="uploadCSV()">
+        </label>
+    </nav>
+
+    <main class="max-w-6xl mx-auto p-6 space-y-6">
+        <div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 space-y-4">
+            <div class="text-xs font-mono text-cyan-400 bg-slate-950 p-3 rounded-lg border border-slate-800" id="schemaBox">
+                Loading database schema...
+            </div>
+            <div class="flex flex-col sm:flex-row gap-3">
+                <input type="text" id="questionInput" placeholder="Ask in plain English (e.g., Show top 3 products by sales)"
+                    class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500">
+                <button onclick="askQuestion()" id="askBtn" class="bg-indigo-600 hover:bg-indigo-500 px-6 py-3 rounded-xl font-semibold text-sm transition">
+                    Generate SQL & Chart
+                </button>
+            </div>
+        </div>
+
+        <div id="resultSection" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 space-y-4">
+                <h2 class="text-lg font-semibold text-emerald-400">Generated SQL Query</h2>
+                <pre id="sqlOutput" class="bg-slate-950 p-4 rounded-xl text-xs font-mono text-amber-300 overflow-x-auto border border-slate-800"></pre>
+                <p id="explanationOutput" class="text-sm text-slate-300"></p>
+                <div class="overflow-x-auto max-h-60">
+                    <table class="w-full text-left text-xs font-mono" id="resultTable"></table>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 flex flex-col">
+                <h2 class="text-lg font-semibold text-indigo-400 mb-4">Auto-Generated Visualization</h2>
+                <div class="flex-1 min-h-[260px] flex items-center justify-center">
+                    <canvas id="dataChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        let chartObj = null;
+
+        async function loadSchema() {
+            const res = await fetch('/api/schema');
+            const data = await res.json();
+            document.getElementById('schemaBox').innerText = "Active Schema: " + data.schema;
+        }
+
+        async function uploadCSV() {
+            const fileInput = document.getElementById('csvInput');
+            if (!fileInput.files || !fileInput.files[0]) return;
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+            const res = await fetch('/api/upload-csv', { method: 'POST', body: formData });
+            const data = await res.json();
+            alert(data.message);
+            loadSchema();
+        }
+
+        async function askQuestion() {
+            const q = document.getElementById('questionInput').value.trim();
+            if (!q) return;
+            const btn = document.getElementById('askBtn');
+            btn.innerText = "Thinking...";
+            btn.disabled = true;
+
+            try {
+                const res = await fetch('/api/ask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question: q })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail);
+
+                document.getElementById('resultSection').classList.remove('hidden');
+                document.getElementById('sqlOutput').innerText = data.sql;
+                document.getElementById('explanationOutput').innerText = data.explanation;
+
+                const table = document.getElementById('resultTable');
+                if (data.data.length > 0) {
+                    const cols = Object.keys(data.data[0]);
+                    table.innerHTML = `<thead class="bg-slate-950 text-slate-400"><tr>${cols.map(c => `<th class="p-2">${c}</th>`).join('')}</tr></thead>
+                    <tbody class="divide-y divide-slate-800">${data.data.map(row => `<tr>${cols.map(c => `<td class="p-2">${row[c]}</td>`).join('')}</tr>`).join('')}</tbody>`;
+                }
+
+                if (chartObj) chartObj.destroy();
+                const ctx = document.getElementById('dataChart').getContext('2d');
+                chartObj = new Chart(ctx, {
+                    type: data.chart_type || 'bar',
+                    data: {
+                        labels: data.data.map(r => r[data.x_key]),
+                        datasets: [{
+                            label: data.y_key,
+                            data: data.data.map(r => r[data.y_key]),
+                            backgroundColor: ['#6366f1', '#10b981', '#06b6d4', '#f59e0b', '#ec4899', '#8b5cf6']
+                        }]
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#cbd5e1' } } } }
+                });
+            } catch (err) {
+                alert("Error: " + err.message);
+            } finally {
+                btn.innerText = "Generate SQL & Chart";
+                btn.disabled = false;
+            }
+        }
+
+        loadSchema();
+    </script>
+</body>
+</html>
